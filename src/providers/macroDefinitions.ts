@@ -1,4 +1,5 @@
 import * as vscode from 'vscode'
+import * as path from 'path'
 import { Extension } from '../main'
 import { checkCommandExists } from '../utils'
 import { spawn } from 'child_process'
@@ -43,8 +44,8 @@ export class MacroDefinitions implements vscode.DefinitionProvider {
             }
 
             checkCommandExists('texdef')
-
-            const texdefOptions = ['--source', '--Find', '--tex', 'latex']
+            const texdefFormat = vscode.workspace.getConfiguration('latex-utilities.texdef').get<string>('tex') ?? 'latex'
+            const texdefOptions = ['--source', '--Find', '--tex', texdefFormat]
             const packages = this.extension.manager.usedPackages(document)
             if (/\.sty$/.test(document.uri.fsPath)) {
                 texdefOptions.push(document.uri.fsPath.replace(/\.sty$/, ''))
@@ -54,7 +55,8 @@ export class MacroDefinitions implements vscode.DefinitionProvider {
             texdefOptions.push('--class', documentClass !== null ? documentClass : 'article')
             texdefOptions.push(document.getText(command))
 
-            const texdefResult = await this.getFirstLineOfOutput('texdef', texdefOptions)
+            const cwd = path.dirname(document.fileName)
+            const texdefResult = await this.getFirstLineOfOutput('texdef', texdefOptions, cwd)
 
             const resultPattern = /% (.+), line (\d+):/
             let result: RegExpMatchArray | null
@@ -88,12 +90,12 @@ export class MacroDefinitions implements vscode.DefinitionProvider {
         return null
     }
 
-    private async getFirstLineOfOutput(command: string, options: string[]): Promise<string> {
+    private async getFirstLineOfOutput(command: string, options: string[], cwd: string): Promise<string> {
         return new Promise(resolve => {
             const startTime = +new Date()
             this.extension.logger.addLogMessage(`Running command ${command} ${options.join(' ')}`)
             try {
-                const cmdProcess = spawn(command, options)
+                const cmdProcess = spawn(command, options, { cwd })
 
                 cmdProcess.stdout.on('data', data => {
                     this.extension.logger.addLogMessage(
@@ -102,9 +104,9 @@ export class MacroDefinitions implements vscode.DefinitionProvider {
                     cmdProcess.kill()
                     resolve(data.toString())
                 })
-                cmdProcess.stdout.on('error', () => {
-                    this.extension.logger.addLogMessage(`Error running texdef for ${options[options.length - 1]}}`)
-                    resolve('')
+                cmdProcess.stderr.on('data', (data) => {
+                    const errorMessage = data.toString().replaceAll('\n', '')
+                    this.extension.logger.addLogMessage(`Error running texdef for ${options[options.length - 1]} ${errorMessage}`)
                 })
                 cmdProcess.stdout.on('end', () => {
                     resolve('')
